@@ -1,0 +1,87 @@
+// What a test looks at besides the text: size, pictures, the network, the console, and whether everything has its place.
+
+import "std/encoding"
+import "std/fs"
+import "std/json"
+
+// The size of the window in CSS pixels. Below 500 the page is told that it is on a phone.
+fn viewport(p Page, width int, height int) ! {
+	call(p, "Emulation.setDeviceMetricsOverride", "{\"width\":${width},\"height\":${height},\"deviceScaleFactor\":1,\"mobile\":${width < 500}}")?
+	p.seen.width = width
+	p.seen.height = height
+}
+
+// Saves a picture of the window as PNG in the directory for shots, as <test>-<name>.png, and gives its path.
+fn shot(p Page, name str) !str {
+	data := base64_decode(_text_at(_picture(p)?, "data"))?
+	make_dir(p.shots)?
+	path := path_join(p.shots, "${_file_name("${p.name}-${name}")}.png")
+	write_file(path, str(data))?
+	return path
+}
+
+// Just after an address that did not answer there is no page to look at for a moment.
+fn _picture(p Page) !Json {
+	limit := time_ms() + 2000
+	while true {
+		return call(p, "Page.captureScreenshot", "{\"format\":\"png\"}") catch e {
+			if !contains(e, "Not attached") || time_ms() > limit { fail e }
+			sleep(50)
+			continue
+		}
+	}
+	return JNull
+}
+
+fn _file_name(s str) str {
+	b := make([]byte, 0)
+	for c in s {
+		if is_letter(c) || is_digit(c) || c == '-' || c == '_' { append(b, c) } else if len(b) > 0 && b[len(b) - 1] != '-' { append(b, byte('-')) }
+	}
+	return str(b)
+}
+
+// From now on these addresses get no answer; `*` stands for anything: ["*.png", "https://*"].
+fn block(p Page, patterns []str) ! { call(p, "Network.setBlockedURLs", "{\"urls\":${json_encode(patterns)}}")? }
+
+// Without a network, or with it again.
+fn offline(p Page, on bool) ! { call(p, "Network.emulateNetworkConditions", "{\"offline\":${on},\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}")? }
+
+// The errors that nobody caught so far, and forgets them: a test that expects some takes them away. Those left at the end fail the test.
+fn errors(p Page) ![]str {
+	_catch_up(p)?
+	out := p.seen.errors
+	p.seen.errors = []
+	return out
+}
+
+// Answers from 400 on so far, as "404 http://...".
+fn refused(p Page) ![]str {
+	_catch_up(p)?
+	return p.seen.refused
+}
+
+// All that the page wrote to its console, and the errors nobody caught.
+fn console(p Page) ![]str {
+	_catch_up(p)?
+	return p.seen.console
+}
+
+// What alert, confirm and prompt said. They are answered with `p.yes`.
+fn dialogs(p Page) ![]str {
+	_catch_up(p)?
+	return p.seen.dialogs
+}
+
+// Fails when something inside does not fit: an element that sticks out of the window, or a text wider than its box.
+// What scrolls, is cut on purpose with an ellipsis or is hidden does not count.
+fn fits(p Page, selector str) ! {
+	code := "(() => { ${_FIND}const box = find(${json_quote(selector)}); if (!box) return ['there is no ' + ${json_quote(selector)}]; const out = [];
+const cut = e => { for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) if (a !== document.body && getComputedStyle(a).overflowX !== 'visible') return true; return false; };
+for (const e of [box, ...box.querySelectorAll('*')]) { if (!seen(e) || e.closest('svg') && e.tagName !== 'svg') continue; const s = getComputedStyle(e), r = e.getBoundingClientRect(); if (s.opacity === '0') continue;
+if ((r.right > innerWidth + 1 || r.left < -1) && !cut(e)) out.push(name(e) + ' sticks out of the window: ' + Math.round(r.left) + ' to ' + Math.round(r.right) + ' of ' + innerWidth);
+else if (s.display !== 'inline' && s.overflowX === 'visible' && e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1 && [...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) out.push(name(e) + ' is ' + e.clientWidth + ' wide, its text ' + e.scrollWidth); }
+return out.slice(0, 10); })()"
+	bad := get[[]str](p, code)?
+	if len(bad) > 0 { fail "at ${p.seen.width}x${p.seen.height} this does not fit:\n${join(bad, "\n")}" }
+}

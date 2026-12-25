@@ -1,0 +1,19 @@
+<!DOCTYPE html><meta name=viewport content="width=device-width"><title>Site</title><style>body{margin:8px;font:16px sans-serif} #under{position:relative;width:200px} #veil{position:absolute;inset:0;background:#fff8} #narrow{width:60px;white-space:nowrap;border:1px solid} #dots{width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .tall{height:2000px} .off{position:absolute;left:-500px;width:100px}</style>
+<h1>Hello</h1>
+<div id=under><button id=covered>Covered</button><div id=veil></div></div>
+<button id=no disabled>No</button>
+<button id=late hidden onclick="this.textContent='pressed'">Late</button>
+<button id=ask onclick="this.textContent=confirm('Sure?')?'yes':'no'">Ask</button>
+<button id=throw onclick="setTimeout(()=>{throw new Error('planted')})">Throw</button>
+<input id=field value="old"><textarea id=area></textarea><label><input type=checkbox id=box> Box</label>
+<p id=keys></p><p id=clicks></p><p id=stored></p>
+<section id=wide><div id=narrow>a text that is much too long</div></section><section id=fine><div id=dots>a text that is much too long</div></section>
+<div class=tall></div><button id=low onclick="this.textContent='found'">Low</button>
+<script>
+const $ = s => document.querySelector(s);
+setTimeout(() => { $('#late').hidden = false; }, 700);
+addEventListener('keydown', e => { if (e.target === document.body) $('#keys').textContent += `${e.ctrlKey ? 'C-' : ''}${e.altKey ? 'A-' : ''}${e.shiftKey ? 'S-' : ''}${e.key} `; });
+for (const k of ['dblclick', 'contextmenu', 'mouseover']) $('h1').addEventListener(k, () => { $('#clicks').textContent += k + ' '; });
+$('#stored').textContent = (localStorage.seen ?? 'new') + ' ' + (document.cookie || 'none'); localStorage.seen = 'again'; document.cookie = 'a=1';
+console.log('hello', 3, {a: 1}); fetch('/missing');
+</script>

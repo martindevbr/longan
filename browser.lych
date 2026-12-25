@@ -1,0 +1,113 @@
+// The one hidden browser of a run: found, started, asked for clean contexts, and ended with everything it made.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+
+// A browser that runs. It ends with this program, however this program ends.
+struct Browser { proc Proc  profile str  turn int  wire _Wire }
+
+const _WINDOWS = ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe", "Chromium\\Application\\chrome.exe"]
+const _LINUX = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge", "/snap/bin/chromium"]
+
+// A page nobody looks at runs as fast as one in front, and nothing asks, updates, signs in or reports.
+const _FLAGS = ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-gpu", "--disable-extensions", "--disable-component-update", "--disable-background-networking", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-breakpad", "--metrics-recording-only", "--mute-audio", "--hide-scrollbars", "--disable-features=msImplicitSignin,Translate,MediaRouter,OptimizationHints"]
+
+// Where the browser is: LONGAN_BROWSER, or Edge, Chrome or Chromium in their usual places.
+fn find_browser() !str {
+	if p := env("LONGAN_BROWSER") { return p }
+	places := _LINUX[..]
+	if os_name() == "windows" {
+		places = []
+		for w in _WINDOWS {
+			for root in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] { append(places, "${env(root) or "C:"}\\${w}") }
+		}
+	}
+	for p in places {
+		if file_exists(p) { return p }
+	}
+	fail "no Edge, Chrome or Chromium found: set LONGAN_BROWSER to its path"
+}
+
+fn _temp() str { return env("TEMP") or env("TMPDIR") or "/tmp" }
+
+// Waits until fewer than LONGAN_BROWSERS (1) browsers of this library run on this computer.
+fn _take_turn(ms int) !int {
+	most := max(1, parse_int(env("LONGAN_BROWSERS") or "1") or 1)
+	start := time_ms()
+	while true {
+		for i in 0..most {
+			l := lock_file(path_join(_temp(), "longan-turn-${i}"), 200 / most) or continue
+			return l
+		}
+		if time_ms() - start > ms { fail "other tests kept the browser for ${ms / 1000} s" }
+	}
+	return 0
+}
+
+// Starts the browser when it is its turn. Tests get it from run.
+fn start(wait_ms int) !Browser {
+	exe := find_browser()?
+	turn := _take_turn(wait_ms)?
+	return _started(exe, turn) catch e {
+		unlock_file(turn)
+		fail e
+	}
+}
+
+fn _started(exe str, turn int) !Browser {
+	_sweep()
+	profile := path_join(_temp(), "longan-${proc_id()}-${proc_born(proc_id())}-${random(1000000)}")
+	make_dir(profile)?
+	private_ := "--incognito"
+	if contains(lower(exe), "edge") { private_ = "--inprivate" }
+	cmd := [exe, private_, "--user-data-dir=${profile}"]
+	for f in _FLAGS { append(cmd, f) }
+	// without a page the browser would open one of its own
+	append(cmd, "about:blank")
+	p := proc_start(cmd, RunOptions{output: path_join(profile, "browser.log")})?
+	b := _met(p, profile, turn) catch e {
+		proc_stop(p, 0)
+		_drop(profile)
+		fail e
+	}
+	return b
+}
+
+// The browser writes the port it chose, and the path, into its profile.
+fn _met(p Proc, profile str, turn int) !Browser {
+	file := path_join(profile, "DevToolsActivePort")
+	limit := time_ms() + 30000
+	while time_ms() < limit {
+		if code := proc_wait(p, 20) { fail "the browser ended at once (code ${code}): ${read_file(path_join(profile, "browser.log")) or ""}" }
+		at := lines(read_file(file) or "")
+		if len(at) < 2 || at[1] == "" { continue }
+		return Browser{proc: p, profile: profile, turn: turn, wire: _wire_to("ws://127.0.0.1:${at[0]}${at[1]}")?}
+	}
+	fail "the browser did not open its port within 30 s"
+}
+
+// Ends the browser with all its processes and removes its profile.
+fn stop(b Browser) {
+	proc_stop(b.proc, 0)
+	_drop(b.profile)
+	unlock_file(b.turn)
+}
+
+fn _drop(profile str) {
+	for i in 0..40 {
+		delete_tree(profile) catch e { }
+		if !file_exists(profile) { return }
+		sleep(50)
+	}
+}
+
+// Profiles of runs that were killed: the name says which program made them.
+fn _sweep() {
+	for name in (list_dir(_temp()) or []) {
+		w := split(name, "-")
+		if len(w) != 4 || w[0] != "longan" { continue }
+		id := parse_int(w[1]) or continue
+		if "${proc_born(id)}" != w[2] { _drop(path_join(_temp(), name)) }
+	}
+}

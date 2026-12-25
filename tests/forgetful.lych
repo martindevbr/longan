@@ -1,0 +1,11 @@
+// Starts a browser, says which, and is killed by the test before it can stop it.
+
+import ".." as longan
+import "std/fs"
+import "std/json"
+
+fn main() ! {
+	b := longan.start(60000)?
+	replace_file(args()[0], json_encode(b.proc))?
+	sleep(600000)
+}

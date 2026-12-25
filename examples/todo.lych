@@ -1,0 +1,17 @@
+import ".." as longan
+import "std/http"
+
+const PAGE = "<title>To do</title><input id=new><button onclick=\"list.append(Object.assign(document.createElement('li'), {textContent: document.querySelector('#new').value}))\">Add</button><ul id=list></ul>"
+
+fn serve(server int) { http_serve(server, fn(r Request) !Response { return Response{type: "text/html", body: PAGE} }) catch e { eprintln(e) } }
+
+fn main() ! {
+	server := http_open("127.0.0.1", 0)?
+	spawn(serve, server)
+	exit(longan.run([longan.Test{name: "add", do: p => {
+		longan.open(p, "/")?
+		longan.fill(p, "#new", "water the tree")?
+		longan.click(p, "text=Add")?
+		longan.wait_text(p, "water the tree")?
+	}}], longan.Options{site: "http://127.0.0.1:${http_port_of(server)}"})?)
+}

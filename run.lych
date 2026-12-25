@@ -1,0 +1,92 @@
+// The runner: one browser, a clean page for every test, several at once, and nothing left behind.
+
+import "std/fs"
+import "std/proc"
+
+// A test is a function by name, or a literal that takes nothing from outside: it runs on another thread.
+struct Test { name str  do fn(Page) ! }
+
+// `site`: where addresses such as "/login" are. What is left out: as many at once as the computer can take, 10 s for each step, a window of 1280x800, pictures in target/shots.
+struct Options { site str  at_once int  wait_ms int  width int  height int  shots str }
+
+struct _Done { name str  ms int  error ?str }
+
+fn _filled(o Options, tests int) Options {
+	x := Options{site: o.site, at_once: o.at_once, wait_ms: o.wait_ms, width: o.width, height: o.height, shots: o.shots}
+	// a page takes about 150 MB; two processors for each, since the page and its server both work
+	if x.at_once < 1 { x.at_once = min(6, min(max(1, cpus() / 2), max(1, memory_free() / 400000000))) }
+	x.at_once = min(x.at_once, tests)
+	if x.wait_ms < 1 { x.wait_ms = 10000 }
+	if x.width < 1 { x.width = 1280 }
+	if x.height < 1 { x.height = 800 }
+	if x.shots == "" { x.shots = path_join("target", "shots") }
+	return x
+}
+
+// Runs the tests, says how each went, and gives how many failed. Arguments of the program choose tests by a part of their name.
+fn run(tests []Test, o Options) !int {
+	words := filter(args(), a => !starts_with(a, "-"))
+	chosen := filter(tests, t => len(words) == 0 || any(words, w => contains(t.name, w)))
+	if len(chosen) == 0 { fail "no test has ${join(words, " or ")} in its name" }
+	x := _filled(o, len(chosen))
+	began := time_ms()
+	b := start(900000)?
+	waited := time_ms() - began
+	jobs := make(chan Test)
+	results := make(chan _Done)
+	for t in chosen { send(jobs, t) }
+	close(jobs)
+	for i in 0..x.at_once { spawn(_work, b.wire, x, jobs, results) }
+	bad := 0
+	peak := 0
+	for i in 0..len(chosen) {
+		while select(results, 200) < 0 { peak = max(peak, proc_use(b.proc).memory) }
+		r := recv(results)?
+		if e := r.error {
+			bad += 1
+			println("FAIL  ${r.name}  ${r.ms} ms\n      ${replace(e, "\n", "\n      ")}")
+		} else { println("ok    ${r.name}  ${r.ms} ms") }
+	}
+	peak = max(peak, proc_use(b.proc).memory)
+	stop(b)
+	println("${len(chosen)} tests, ${bad} failed, ${fmt(float(time_ms() - began) / 1000.0, 1)} s, ${x.at_once} at once, browser ready after ${waited} ms, ${peak / 1048576} MB at most")
+	return bad
+}
+
+fn _work(w _Wire, o Options, jobs chan Test, results chan _Done) {
+	for t in jobs {
+		began := time_ms()
+		send(results, _Done{name: t.name, error: error_of(_one(w, o, t)), ms: time_ms() - began})
+	}
+}
+
+fn _one(w _Wire, o Options, t Test) !bool {
+	p := _new_page(w, t.name, o)?
+	why := error_of(_judged(p, t))
+	if e := why { why = "${e}${_evidence(p)}" }
+	_forget(w, p.context)
+	if e := why { fail e }
+	return true
+}
+
+fn _judged(p Page, t Test) !bool {
+	attempt(() => _done(p, t)?)?
+	left := errors(p)?
+	if len(left) > 0 { fail "errors in the page that nobody caught:\n${join(left, "\n")}" }
+	return true
+}
+
+fn _done(p Page, t Test) !bool {
+	t.do(p)?
+	return true
+}
+
+// A failed test leaves a picture and the console.
+fn _evidence(p Page) str {
+	out := ""
+	path := shot(p, "failed") catch e { "no picture: ${e}" }
+	out += "\npicture: ${path}"
+	for l in (console(p) or []) { out += "\nconsole: ${l}" }
+	for l in p.seen.refused { out += "\nrefused: ${l}" }
+	return out
+}

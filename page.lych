@@ -1,0 +1,203 @@
+// A page: opening, asking and waiting. Every wait has a limit and says what it waited for and what the page showed.
+
+import "std/json"
+
+// One page in a browser context of its own: no cookies, storage or cache of another test.
+// `wait_ms`: how long one step may take. `yes`: how alert, confirm and prompt are answered.
+struct Page { name str  site str  wait_ms int  yes bool  shots str  wire _Wire  context str  session str  inbox chan str  seen _Seen }
+
+// `refused`: answers from 400 on, as "404 http://..."; `failed`: requests without any answer.
+struct _Seen { asked int  errors []str  console []str  refused []str  failed []str  dialogs []str  width int  height int }
+
+const _MOST_LINES = 200
+
+fn _new_page(w _Wire, name str, o Options) !Page {
+	context := _text_at(_ask(w, "Target.createBrowserContext", "{\"disposeOnDetach\":true}")?, "browserContextId")
+	return _page_in(w, name, o, context) catch e {
+		_forget(w, context)
+		fail e
+	}
+}
+
+fn _forget(w _Wire, context str) { _ask(w, "Target.disposeBrowserContext", "{\"browserContextId\":\"${context}\"}") catch e { } }
+
+fn _page_in(w _Wire, name str, o Options, context str) !Page {
+	target := _text_at(_ask(w, "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":\"${context}\",\"width\":${o.width},\"height\":${o.height}}")?, "targetId")
+	session := _text_at(_ask(w, "Target.attachToTarget", "{\"targetId\":\"${target}\",\"flatten\":true}")?, "sessionId")
+	p := Page{name: name, site: o.site, wait_ms: o.wait_ms, yes: true, shots: o.shots, wire: w, context: context, session: session, inbox: make(chan str), seen: _Seen{}}
+	send(w.boxes, _Box{key: session, inbox: p.inbox})
+	for m in ["Page.enable", "Runtime.enable", "Network.enable"] { call(p, m, "{}")? }
+	call(p, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")?
+	viewport(p, o.width, o.height)?
+	return p
+}
+
+// Any command of the DevTools protocol, with its parameters as JSON.
+fn call(p Page, method str, params str) !Json { return _call(p, method, params, p.wait_ms + 20000)? }
+
+fn _call(p Page, method str, params str, ms int) !Json {
+	p.seen.asked += 1
+	id := p.seen.asked
+	ws_send(p.wire.ws, "{\"id\":${id},\"sessionId\":\"${p.session}\",\"method\":\"${method}\",\"params\":${params}}") catch e { fail _GONE }
+	limit := time_ms() + ms
+	while true {
+		m := recv(p.inbox, max(0, limit - time_ms())) catch e {
+			if time_ms() >= limit { fail "${method}: no answer within ${ms / 1000} s" }
+			fail "${method}: ${_GONE}"
+		}
+		if !starts_with(m, "{\"id\":") {
+			_note(p, m)?
+			continue
+		}
+		// an older one came too late for the step that asked
+		if !starts_with(m, "{\"id\":${id},") { continue }
+		return _result(method, json_parse(m)?)?
+	}
+	return JNull
+}
+
+// Takes in what has arrived meanwhile.
+fn _catch_up(p Page) ! {
+	while select(p.inbox, 0) == 0 {
+		m := recv(p.inbox) or return
+		if !starts_with(m, "{\"id\":") { _note(p, m)? }
+	}
+}
+
+fn _keep(list []str, line str) { if len(list) < _MOST_LINES { append(list, line) } }
+
+fn _note(p Page, m str) ! {
+	event := _word_after(m[..min(120, len(m))], "\"method\":\"")
+	if !contains(["Runtime.exceptionThrown", "Runtime.consoleAPICalled", "Network.responseReceived", "Network.loadingFailed", "Page.javascriptDialogOpening", "Inspector.targetCrashed"], event) { return }
+	e := _at(json_parse(m)?, "params")
+	if event == "Inspector.targetCrashed" { fail "the page crashed" }
+	if event == "Page.javascriptDialogOpening" {
+		_keep(p.seen.dialogs, _text_at(e, "message"))
+		p.seen.asked += 1
+		ws_send(p.wire.ws, "{\"id\":${p.seen.asked},\"sessionId\":\"${p.session}\",\"method\":\"Page.handleJavaScriptDialog\",\"params\":{\"accept\":${p.yes}}}")?
+	}
+	if event == "Runtime.exceptionThrown" {
+		text := _why(_at(e, "exceptionDetails"))
+		_keep(p.seen.errors, text)
+		_keep(p.seen.console, "exception: ${text}")
+	}
+	if event == "Runtime.consoleAPICalled" { _keep(p.seen.console, "${_text_at(e, "type")}: ${join(map(_items(_at(e, "args")), _shown), " ")}") }
+	status := int(_number_at(e, "response.status"))
+	// the browser asks for the icon by itself
+	if status >= 400 && !ends_with(_text_at(e, "response.url"), "/favicon.ico") { _keep(p.seen.refused, "${status} ${_text_at(e, "response.url")}") }
+	if event == "Network.loadingFailed" && _at(e, "canceled") != JBool(true) { _keep(p.seen.failed, "${_text_at(e, "errorText")} ${_text_at(e, "type")}") }
+}
+
+fn _items(j Json) []Json {
+	match j {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}
+
+// A value of the console.
+fn _shown(x Json) str {
+	v := json_get(x, "value") or return _text_at(x, "description")
+	match v {
+		JStr(s) { return s }
+		else { return json_text(v) }
+	}
+}
+
+fn _why(details Json) str {
+	text := _text_at(details, "exception.description")
+	if text == "" { text = _shown(_at(details, "exception")) }
+	if text == "" { text = _text_at(details, "text") }
+	return text
+}
+
+// Goes to an address, "/login" is one of the site under test, and waits until it has loaded.
+fn open(p Page, address str) ! {
+	url := address
+	if starts_with(url, "/") { url = p.site + url }
+	r := call(p, "Page.navigate", "{\"url\":${json_quote(url)}}")?
+	if _text_at(r, "errorText") != "" { fail "cannot open ${url}: ${_text_at(r, "errorText")}" }
+	_wait(p, "document.readyState === 'complete'", "${url} to load")?
+}
+
+// Loads the page again.
+fn reload(p Page) ! {
+	call(p, "Page.reload", "{}")?
+	_wait(p, "document.readyState === 'complete'", "the page to load again")?
+}
+
+// The value of a JavaScript expression, after its promise if it is one.
+fn eval(p Page, code str) !Json { return _eval(p, code, p.wait_ms)? }
+
+fn _eval(p Page, code str, ms int) !Json {
+	r := _call(p, "Runtime.evaluate", "{\"expression\":${json_quote(code)},\"awaitPromise\":true,\"returnByValue\":true,\"userGesture\":true}", ms)?
+	if d := json_get(r, "exceptionDetails") { fail _why(d) }
+	return json_get(json_get(r, "result") or JNull, "value") or JNull
+}
+
+// The same with a type: get[int](p, "items.length"), or a struct with the fields of the object.
+fn get[T](p Page, code str) !T { return json_decode[T](json_text(eval(p, code)?))? }
+
+// Waits until a JavaScript expression is true; `what` says it in words, for the message when it does not happen.
+fn until(p Page, what str, code str) ! { _wait(p, code, what)? }
+
+// What the page looks for: a CSS selector, or "text=Save" for the smallest visible element with exactly this text.
+const _FIND = "const seen = e => { if (!e || !e.isConnected) return false; const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+const all = s => s.startsWith('text=') ? [...document.querySelectorAll('body *')].filter(e => (e.innerText ?? '').trim() === s.slice(5) && ![...e.children].some(c => (c.innerText ?? '').trim() === s.slice(5))) : [...document.querySelectorAll(s)];
+const find = s => { const xs = all(s); return xs.find(seen) || xs[0]; };
+const name = e => e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + [...e.classList].map(c => '.' + c).join('');
+"
+
+// Looks every 20 ms, in the page itself, until `code` gives something other than false; an error it throws is the reason so far.
+fn _wait(p Page, code str, what str) !Json {
+	limit := time_ms() + p.wait_ms
+	why := ""
+	while time_ms() < limit {
+		ms := min(2000, limit - time_ms())
+		look := "(async () => { ${_FIND}const end = Date.now() + ${ms}; let why = ''; for (;;) { try { const v = await (${code}); if (v) return [v, '']; why = ''; } catch (e) { why = String(e?.message ?? e); } if (Date.now() >= end) return [false, why]; await new Promise(r => setTimeout(r, 20)); } })()"
+		// a page that is being left has no answer: ask the next one
+		r := _items(_eval(p, look, ms + 10000) catch e {
+			if contains(e, _GONE) || contains(e, "crashed") || contains(e, "SyntaxError") { fail e }
+			why = e
+			sleep(20)
+			JNull
+		})
+		if len(r) < 2 { continue }
+		if r[0] != JBool(false) { return r[0] }
+		why = _shown_text(r[1])
+	}
+	if why != "" { why = " (${why})" }
+	fail "waited ${p.wait_ms} ms for ${what}${why}\n${_state(p)}"
+}
+
+fn _shown_text(j Json) str {
+	match j {
+		JStr(s) { return s }
+		else { return "" }
+	}
+}
+
+// What the page shows, in short.
+fn _state(p Page) str {
+	s := _eval(p, "location.href + '\\n' + document.title + '\\n' + (document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 400)", 5000) catch e { return "the page does not answer: ${e}" }
+	t := split(_shown_text(s) + "\n\n", "\n")
+	return "the page: ${t[0]} \"${t[1]}\"\nit shows: ${t[2]}"
+}
+
+// Waits until the element can be seen.
+fn wait_for(p Page, selector str) ! { _wait(p, "seen(find(${json_quote(selector)}))", "${selector} to be visible")? }
+
+// Waits until nothing with this selector can be seen.
+fn wait_gone(p Page, selector str) ! { _wait(p, "!all(${json_quote(selector)}).some(seen)", "${selector} to go away")? }
+
+// Waits until the page shows this text somewhere.
+fn wait_text(p Page, text str) ! { _wait(p, "document.body.innerText.includes(${json_quote(text)})", "the text ${json_quote(text)}")? }
+
+// The text of an element as a person sees it; waits for the element. For a field, what is in it.
+fn text(p Page, selector str) !str {
+	got := _wait(p, "(e => e && [e.matches('input, textarea, select') ? e.value : e.innerText ?? e.textContent])(find(${json_quote(selector)}))", "${selector} to exist")?
+	return _shown_text(_items(got)[0])
+}
+
+// Whether it can be seen now, without waiting.
+fn visible(p Page, selector str) !bool { return eval(p, "(() => { ${_FIND}return seen(find(${json_quote(selector)})); })()")? == JBool(true) }

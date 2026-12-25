@@ -1,0 +1,137 @@
+// The one connection to the browser. A thread reads it and hands every message to the page it is for; pages write by themselves.
+
+import "std/json"
+import "std/ws"
+
+// `key`: a session of the protocol, or "#id" for one answer that belongs to none.
+struct _Box { key str  inbox chan str }
+
+struct _Wire { ws Ws  boxes chan _Box }
+
+// A screenshot of a large page is one message.
+const _LARGEST = 268435456
+
+fn _wire_to(url str) !_Wire {
+	ready := make(chan _Wire)
+	failed := make(chan str)
+	spawn(_connect, url, ready, failed)
+	if select(ready, failed, 30000) == 0 { return recv(ready)? }
+	fail recv(failed, 0) or "the browser does not answer at ${url}"
+}
+
+// The thread that connects is the only one that may read.
+fn _connect(url str, ready chan _Wire, failed chan str) {
+	ws := ws_connect(url) catch e {
+		send(failed, e)
+		return
+	}
+	ws.max = _LARGEST
+	w := _Wire{ws: ws, boxes: make(chan _Box)}
+	send(ready, w)
+	_sort_out(w)
+}
+
+fn _sort_out(w _Wire) {
+	msgs := ws_messages(w.ws)
+	boxes := make(map[str]chan str)
+	early := make(map[str][]str)
+	while true {
+		i := select(msgs, w.boxes, 60000)
+		if i == 1 {
+			b := recv(w.boxes) or return
+			boxes[b.key] = b.inbox
+			for m in (early[b.key] or []) { send(b.inbox, m) }
+			delete(early, b.key)
+		}
+		if i != 0 { continue }
+		m := recv(msgs) or break
+		key := _key_of(m)
+		if b := boxes[key] {
+			send(b, m)
+			if key[0] == '#' { delete(boxes, key) }
+		} else if key != "" {
+			if !has(early, key) { early[key] = [] }
+			append(early[key], m)
+		}
+		if starts_with(m, "{\"method\":\"Target.detachedFromTarget\"") {
+			gone := _word_after(m, "\"sessionId\":\"")
+			if b := boxes[gone] { close(b) }
+			delete(boxes, gone)
+			delete(early, gone)
+		}
+	}
+	// the browser is gone: nobody waits for an answer that will not come
+	for k, b in boxes { close(b) }
+	while true {
+		b := recv(w.boxes) or return
+		close(b.inbox)
+	}
+}
+
+// The session stands at the end of a message and the id at its start, so a picture of some megabytes is not read for them.
+fn _key_of(m str) str {
+	tail := m[max(0, len(m) - 80)..]
+	if s := _last_session(tail) { return s }
+	if starts_with(m, "{\"id\":") { return "#" + m[6..6 + find(m[6..min(len(m), 30)], ",")] }
+	return ""
+}
+
+fn _last_session(tail str) ?str {
+	const_ := ",\"sessionId\":\""
+	i := find_last(tail, const_)
+	if i < 0 || !ends_with(tail, "\"}") { return none }
+	s := tail[i + len(const_)..len(tail) - 2]
+	if contains(s, "\"") { return none }
+	return s
+}
+
+fn _word_after(m str, mark str) str {
+	i := find(m, mark)
+	if i < 0 { return "" }
+	rest := m[i + len(mark)..]
+	return rest[..max(0, find(rest, "\""))]
+}
+
+// Asks the browser itself, not a page.
+fn _ask(w _Wire, method str, params str) !Json {
+	id := 1000000000 + random(1000000000)
+	answer := make(chan str)
+	send(w.boxes, _Box{key: "#${id}", inbox: answer})
+	ws_send(w.ws, "{\"id\":${id},\"method\":\"${method}\",\"params\":${params}}") catch e { fail _GONE }
+	m := recv(answer, 30000) catch e { fail "${method}: ${_GONE}" }
+	return _result(method, json_parse(m)?)
+}
+
+const _GONE = "the browser has ended or does not answer"
+
+fn _result(method str, answer Json) !Json {
+	if e := json_get(answer, "error") { fail "${method}: ${_text_at(e, "message")}" }
+	return json_get(answer, "result") or JNull
+}
+
+fn _at(j Json, path str) Json {
+	x := j
+	for k in split(path, ".") { x = json_get(x, k) or JNull }
+	return x
+}
+
+fn _text_at(j Json, path str) str {
+	match _at(j, path) {
+		JStr(s) { return s }
+		else { return "" }
+	}
+}
+
+fn _number_at(j Json, path str) float {
+	match _at(j, path) {
+		JNum(n) { return n }
+		else { return 0.0 }
+	}
+}
+
+test "whom a message is for" {
+	assert _key_of("{\"id\":7,\"result\":{},\"sessionId\":\"AB\"}") == "AB"
+	assert _key_of("{\"id\":1234,\"result\":{\"sessionId\":\"AB\"}}") == "#1234"
+	assert _key_of("{\"method\":\"Target.targetCreated\",\"params\":{\"x\":1}}") == ""
+	assert _key_of("{}") == "" && _word_after("{\"sessionId\":\"Q\"", "\"sessionId\":\"") == "Q"
+}
