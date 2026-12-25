@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lychee (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex
+          "$env:LOCALAPPDATA\Programs\lychee" >> $env:GITHUB_PATH
+      - name: Install Lychee (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Tests
+        run: lychee test tests/longan_test.lych
+      - name: The example of the README
+        run: lychee run examples/todo.lych
+      - name: Pictures of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots-${{ matrix.os }}
+          path: target/**/*.png
+          if-no-files-found: ignore

@@ -35,10 +35,15 @@ fn _page_in(w _Wire, name str, o Options, context str) !Page {
 // Any command of the DevTools protocol, with its parameters as JSON.
 fn call(p Page, method str, params str) !Json { return _call(p, method, params, p.wait_ms + 20000)? }
 
-fn _call(p Page, method str, params str, ms int) !Json {
+// Sends a command without waiting for its answer, and gives its number.
+fn _say(p Page, method str, params str) !int {
 	p.seen.asked += 1
-	id := p.seen.asked
-	ws_send(p.wire.ws, "{\"id\":${id},\"sessionId\":\"${p.session}\",\"method\":\"${method}\",\"params\":${params}}") catch e { fail _GONE }
+	ws_send(p.wire.ws, "{\"id\":${p.seen.asked},\"sessionId\":\"${p.session}\",\"method\":\"${method}\",\"params\":${params}}") catch e { fail _GONE }
+	return p.seen.asked
+}
+
+fn _call(p Page, method str, params str, ms int) !Json {
+	id := _say(p, method, params)?
 	limit := time_ms() + ms
 	while true {
 		m := recv(p.inbox, max(0, limit - time_ms())) catch e {

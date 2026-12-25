@@ -15,22 +15,41 @@ if (top !== e && !e.contains(top) && !e.shadowRoot && !(top.closest('label')?.co
 	return json_decode[_Point](json_text(_wait(p, code, "${selector} to be ready for a click")?))?
 }
 
-fn _mouse(p Page, kind str, at _Point, button str, count int) ! { call(p, "Input.dispatchMouseEvent", "{\"type\":\"${kind}\",\"x\":${at.x},\"y\":${at.y},\"button\":\"${button}\",\"clickCount\":${count}}")? }
+fn _mouse(p Page, kind str, at _Point, button str, count int) ! { call(p, "Input.dispatchMouseEvent", _mouse_event(kind, at, button, count))? }
 
-fn _press_at(p Page, at _Point, button str, count int) ! {
-	_mouse(p, "mouseMoved", at, "none", 0)?
-	for i in 1..count + 1 {
-		_mouse(p, "mousePressed", at, button, i)?
-		_mouse(p, "mouseReleased", at, button, i)?
+fn _mouse_event(kind str, at _Point, button str, count int) str { return "{\"type\":\"${kind}\",\"x\":${at.x},\"y\":${at.y},\"button\":\"${button}\",\"clickCount\":${count}}" }
+
+// Between measuring and pressing the page can move, and the press would hit a neighbour. So the page itself looks at the
+// press: one that hits something else reaches nobody, and the aim is taken again.
+fn _press_on(p Page, selector str, button str, count int) ! {
+	limit := time_ms() + p.wait_ms
+	while true {
+		at := _spot(p, selector)?
+		_mouse(p, "mouseMoved", at, "none", 0)?
+		eval(p, "(() => { ${_FIND}${_GUARD}(find(${json_quote(selector)})) })()")?
+		for i in 1..count + 1 {
+			// not waited for: between press and release the page has no time to move
+			_say(p, "Input.dispatchMouseEvent", _mouse_event("mousePressed", at, button, i))?
+			_mouse(p, "mouseReleased", at, button, i)?
+		}
+		// a click that opened another page took the guard with it
+		hit := eval(p, "window[Symbol.for('longan')]?.() ?? true") catch e { JBool(true) }
+		if hit != JBool(false) { return }
+		if time_ms() > limit { fail "waited ${p.wait_ms} ms for ${selector} to stay in its place for a click" }
 	}
 }
 
+const _GUARD = "(e => { let hit = null; const kinds = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick', 'contextmenu'];
+const look = v => { hit ??= v.composedPath().includes(e) || v.target.closest?.('label')?.control === e; if (!hit) { v.stopImmediatePropagation(); v.preventDefault(); } };
+for (const k of kinds) addEventListener(k, look, true);
+window[Symbol.for('longan')] = () => { for (const k of kinds) removeEventListener(k, look, true); delete window[Symbol.for('longan')]; return hit; }; })"
+
 // Waits until the element can be clicked, then clicks its middle.
-fn click(p Page, selector str) ! { _press_at(p, _spot(p, selector)?, "left", 1)? }
+fn click(p Page, selector str) ! { _press_on(p, selector, "left", 1)? }
 
-fn double_click(p Page, selector str) ! { _press_at(p, _spot(p, selector)?, "left", 2)? }
+fn double_click(p Page, selector str) ! { _press_on(p, selector, "left", 2)? }
 
-fn right_click(p Page, selector str) ! { _press_at(p, _spot(p, selector)?, "right", 1)? }
+fn right_click(p Page, selector str) ! { _press_on(p, selector, "right", 1)? }
 
 fn hover(p Page, selector str) ! { _mouse(p, "mouseMoved", _spot(p, selector)?, "none", 0)? }
 

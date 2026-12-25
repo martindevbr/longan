@@ -26,7 +26,7 @@ fn _reading(p longan.Page) ! {
 	assert longan.text(p, "h1")? == "Hello" && longan.text(p, "#field")? == "old"
 	assert longan.get[int](p, "1 + 1")? == 2 && longan.get[[]str](p, "Promise.resolve(['a', 'é'])")? == ["a", "é"]
 	assert longan.eval(p, "undefined")? == JNull && _says(error_of(longan.eval(p, "nada.x")), "nada is not defined")
-	assert longan.visible(p, "#late")? == false
+	assert !longan.visible(p, "#gone")? && longan.visible(p, "h1")?
 	longan.wait_for(p, "#late")?
 	longan.until(p, "the title", "document.title === 'Site'")?
 	longan.until(p, "a request that was refused", "performance.getEntriesByName(location.origin + '/missing').length > 0")?
@@ -90,6 +90,15 @@ fn _alone(p longan.Page) ! {
 	assert longan.text(p, "#stored")? == "again a=1"
 }
 
+// The button moves all the time: every click hits it or nothing, never its neighbour.
+fn _moving(p longan.Page) ! {
+	longan.open(p, "/")?
+	longan.eval(p, "setInterval(() => { const g = document.querySelector('#gone'); g.hidden = !g.hidden; g.style.display = g.hidden ? '' : 'block'; }, 45)")?
+	longan.eval(p, "window.hits = []; for (const id of ['field', 'box']) document.getElementById(id).addEventListener('click', () => hits.push(id))")?
+	for i in 0..10 { longan.click(p, "#box")? }
+	assert longan.get[int](p, "hits.filter(h => h === 'box').length")? == 10 && longan.get[int](p, "hits.length")? == 10
+}
+
 fn _errors(p longan.Page) ! {
 	longan.open(p, "/")?
 	longan.click(p, "#throw")?
@@ -98,7 +107,7 @@ fn _errors(p longan.Page) ! {
 }
 
 test "a page that behaves" {
-	assert longan.run([longan.Test{name: "reading", do: _reading}, longan.Test{name: "clicking", do: _clicking}, longan.Test{name: "typing", do: _typing}, longan.Test{name: "looking", do: _looking}, longan.Test{name: "alone 1", do: _alone}, longan.Test{name: "alone 2", do: _alone}, longan.Test{name: "errors", do: _errors}], _site()?)? == 0
+	assert longan.run([longan.Test{name: "reading", do: _reading}, longan.Test{name: "clicking", do: _clicking}, longan.Test{name: "typing", do: _typing}, longan.Test{name: "looking", do: _looking}, longan.Test{name: "alone 1", do: _alone}, longan.Test{name: "alone 2", do: _alone}, longan.Test{name: "errors", do: _errors}, longan.Test{name: "moving", do: _moving}], _site()?)? == 0
 }
 
 // Each of these has to fail, by itself, and leave a picture.
@@ -122,6 +131,7 @@ test "planted failures" {
 test "nothing stays behind when the program is killed" {
 	note := path_join(make_temp_dir()?, "browser.json")
 	program := path_join("target", "forgetful.exe")
+	make_dir("target")?
 	r := run([env("LYCHEE") or "lychee", "build", "tests/forgetful.lych", "-o", program])?
 	assert r.code == 0
 	p := proc_start([program, note], RunOptions{})?
