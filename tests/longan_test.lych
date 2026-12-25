@@ -149,3 +149,38 @@ test "nothing stays behind when the program is killed" {
 	while proc_born(b.id) == b.born && time_ms() < limit { sleep(20) }
 	assert proc_born(b.id) != b.born
 }
+
+// The browser is started here only because every system has one; attach knows nothing about that.
+test "a page that is there already" {
+	assert _says(error_of(longan.attach("x", 45999, "", longan.Options{wait_ms: 100})), "for a page on port 45999")
+	o := _site()?
+	o.wait_ms = 5000
+	b := longan.start(60000)?
+	why := error_of(_attaching(b, o))
+	longan.stop(b)
+	if e := why { fail e }
+}
+
+fn _attaching(b longan.Browser, o longan.Options) !bool {
+	port := parse_int(lines(read_file(path_join(b.profile, "DevToolsActivePort"))?)[0])?
+	p := longan.attach("there", port, "about:blank", o)?
+	size := longan.get[int](p, "innerWidth")?
+	longan.open(p, "/")?
+	longan.click(p, "text=Late")?
+	assert longan.text(p, "#late")? == "pressed" && longan.get[int](p, "innerWidth")? == size
+	longan.eval(p, "window.mark = 7")?
+	longan.click(p, "#throw")?
+	longan.until(p, "the error", "new Promise(r => setTimeout(() => r(true), 20))")?
+	assert _says(longan.errors(p)?[0], "planted") && ends_with(longan.shot(p, "attached")?, "there-attached.png")
+	longan.detach(p)
+	assert _says(error_of(longan.eval(p, "1")), "browser has ended or does not answer")
+
+	// the program goes on, and so does its page
+	again := longan.attach("again", port, o.site, o)?
+	assert longan.get[int](again, "window.mark")? == 7
+	longan.detach(again)
+	o.wait_ms = 100
+	assert _says(error_of(longan.attach("x", port, "/nowhere", o)), "\"/nowhere\" in its address") && _says(error_of(longan.attach("x", port, "/nowhere", o)), o.site)
+	assert proc_wait(b.proc, 0) == none
+	return true
+}

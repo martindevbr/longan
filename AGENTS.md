@@ -10,6 +10,13 @@ Test{name: "login", do: login}
 Options{site: "http://127.0.0.1:8080"}     where "/login" is; also at_once, wait_ms (10000), width (1280), height (800), shots
 ```
 
+```
+attach(name, port, "part of the address", Options{...}) !Page     a page of a program that runs already with --remote-debugging-port, WebView2 too
+detach(p)                                  lets go; the program, its browser and the page go on
+```
+
+An attached page keeps its size, focus and data, and nobody looks for uncaught errors at the end: ask `errors(p)`. Longan ends only browsers it has started. Example: `examples/window`.
+
 Arguments of the program choose tests by a part of their name; `--slow` lists what took 300 ms or longer.
 
 ```
@@ -46,5 +53,5 @@ Rules:
 - A literal in `do` cannot use variables from outside; pass values by `Options.site` or the environment.
 - Look at a server's answer with `eval(p, "fetch('/api/x').then(r => r.json())")`.
 
-Files: `wire.lych` the connection, `browser.lych` start and end, `page.lych` opening, asking, waiting, `input.lych` mouse and keys, `look.lych` the rest, `run.lych` the runner. Tests: `lychee test tests/longan_test.lych`.
+Files: `wire.lych` the connection, `browser.lych` start and end, `page.lych` opening, asking, waiting, `input.lych` mouse and keys, `look.lych` the rest, `run.lych` the runner, `attach.lych` pages of other programs. Tests: `lychee test tests/longan_test.lych`.
 Environment: LONGAN_BROWSER the path of the browser, LONGAN_BROWSERS how many may run on the computer (1).

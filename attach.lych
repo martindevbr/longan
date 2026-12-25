@@ -1,0 +1,56 @@
+// A page that is there already: a window with WebView2, an Electron program, a browser somebody else started.
+
+import "std/http"
+import "std/json"
+
+// The page whose address contains `part` ("" takes the first) in a program that listens for a debugger on this port of
+// 127.0.0.1. Waits up to `wait_ms` for the program and for the page, and changes nothing about it: size, focus and data
+// stay as they are. `name` begins the names of its pictures. Nobody looks for uncaught errors at the end: ask `errors`.
+fn attach(name str, port int, part str, o Options) !Page {
+	x := _filled(o, 1)
+	limit := time_ms() + x.wait_ms
+	why := "nothing listens"
+	while true {
+		p := _attached(name, port, part, x) catch e {
+			why = e
+			if time_ms() >= limit { fail "waited ${x.wait_ms} ms for a page${_with(part)} on port ${port}: ${why}" }
+			sleep(20)
+			continue
+		}
+		return p
+	}
+	fail why
+}
+
+fn _with(part str) str {
+	if part == "" { return "" }
+	return " with ${json_quote(part)} in its address"
+}
+
+fn _attached(name str, port int, part str, o Options) !Page {
+	at := _text_at(json_parse(http_get("http://127.0.0.1:${port}/json/version")?.body)?, "webSocketDebuggerUrl")
+	path := find(at, "/devtools/")
+	if path < 0 { fail "what answers there is no Chromium" }
+	w := _wire_to("ws://127.0.0.1:${port}${at[path..]}")?
+	return _page_there(w, name, part, o) catch e {
+		ws_close(w.ws, 1000, "")
+		fail e
+	}
+}
+
+fn _page_there(w _Wire, name str, part str, o Options) !Page {
+	others := make([]str, 0)
+	for t in _items(_at(_ask(w, "Target.getTargets", "{}")?, "targetInfos")) {
+		url := _text_at(t, "url")
+		if _text_at(t, "type") != "page" { continue }
+		if contains(url, part) { return _page_of(w, name, o, "", _text_at(t, "targetId"))? }
+		append(others, url)
+	}
+	fail "its pages are ${json_encode(others)}"
+}
+
+// Lets go of an attached page. The program, its browser and the page go on.
+fn detach(p Page) {
+	call(p, "Target.detachFromTarget", "{\"sessionId\":\"${p.session}\"}") catch e { }
+	ws_close(p.wire.ws, 1000, "")
+}

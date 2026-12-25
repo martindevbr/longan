@@ -29,6 +29,13 @@ jobs:
         run: lychee test tests/longan_test.lych
       - name: The example of the README
         run: lychee run examples/todo.lych
+      - name: The window of another program
+        if: runner.os == 'Windows'
+        working-directory: examples/window
+        run: |
+          lychee get
+          lychee build window.lych -o window.exe
+          ./window.exe
       - name: Pictures of what failed
         if: failure()
         uses: actions/upload-artifact@v4

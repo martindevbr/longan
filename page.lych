@@ -23,12 +23,18 @@ fn _forget(w _Wire, context str) { _ask(w, "Target.disposeBrowserContext", "{\"b
 
 fn _page_in(w _Wire, name str, o Options, context str) !Page {
 	target := _text_at(_ask(w, "Target.createTarget", "{\"url\":\"about:blank\",\"browserContextId\":\"${context}\",\"width\":${o.width},\"height\":${o.height}}")?, "targetId")
+	p := _page_of(w, name, o, context, target)?
+	call(p, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")?
+	viewport(p, o.width, o.height)?
+	return p
+}
+
+// Connects to one page of the browser, whoever opened it.
+fn _page_of(w _Wire, name str, o Options, context str, target str) !Page {
 	session := _text_at(_ask(w, "Target.attachToTarget", "{\"targetId\":\"${target}\",\"flatten\":true}")?, "sessionId")
 	p := Page{name: name, site: o.site, wait_ms: o.wait_ms, yes: true, shots: o.shots, wire: w, context: context, session: session, inbox: make(chan str), seen: _Seen{}}
 	send(w.boxes, _Box{key: session, inbox: p.inbox})
 	for m in ["Page.enable", "Runtime.enable", "Network.enable"] { call(p, m, "{}")? }
-	call(p, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")?
-	viewport(p, o.width, o.height)?
 	return p
 }
 

@@ -26,7 +26,7 @@ fn login(p longan.Page) ! {
 fn main() ! { exit(longan.run([longan.Test{name: "login", do: login}], longan.Options{site: "http://127.0.0.1:8080"})?) }
 ```
 
-`lychee add github.com/martindevbr/longan@v0.1.1` adds it; nothing else is installed. A run says:
+`lychee add github.com/martindevbr/longan@v0.2.0` adds it; nothing else is installed. A run says:
 
 ```
 FAIL  login  10397 ms
@@ -43,6 +43,8 @@ FAIL  login  10397 ms
 - **Nothing stays behind.** The browser ends with the program, also after Ctrl+C or when the program is killed, and its profile is removed, at the latest by the next run.
 - **One browser on the whole computer** by default: other programs with Longan wait for their turn. `LONGAN_BROWSERS=2` allows two.
 - **Never your browser.** It has no window and a profile of its own, and signs in nowhere.
+
+A window with WebView2 or an Electron program can be tested too: start it with a debugging port, then `longan.attach("notes", port, "", longan.Options{})` gives its page. Longan never ends a program or a browser it has not started. [examples/window](examples/window/window.lych) does it with a window of [guarana](https://github.com/martindevbr/guarana).
 
 [AGENTS.md](AGENTS.md) is the whole reference, in less than 60 lines. `lychee test tests/longan_test.lych` runs the tests; `LYCHEE` names the compiler when it is not on the PATH.
 

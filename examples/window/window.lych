@@ -1,0 +1,55 @@
+// Drives the real page of a WebView2 window: this program is the window, and starts itself once more as the test.
+//   lychee build window.lych && window
+
+import "github.com/martindevbr/guarana"
+import "../.." as longan
+import "std/fs"
+import "std/http"
+import "std/proc"
+
+const PAGE = "<title>Counter</title><button onclick=\"n.textContent = +n.textContent + 1\">More</button> <b id=n>0</b>"
+
+fn main() ! {
+	if port := env("COUNTER_TEST") {
+		// `hidden` and `debug_port` are for tests: any program of this computer could use the port
+		w := guarana.window(guarana.Options{title: "Counter", home: env("COUNTER_HOME") or "", html: PAGE, hidden: true, debug_port: parse_int(port)?})?
+		guarana.run(w)?
+		return
+	}
+	port := _free_port()?
+	home := make_temp_dir()?
+	program := proc_start([exe_path()], RunOptions{env: {"COUNTER_TEST": str(port), "COUNTER_HOME": home}})?
+	why := error_of(_test(program, port))
+	proc_stop(program, 0)
+	_drop(home)
+	if e := why { fail e }
+	println("ok")
+}
+
+fn _test(program Proc, port int) !bool {
+	p := longan.attach("counter", port, "", longan.Options{wait_ms: 30000})?
+	longan.click(p, "text=More")?
+	longan.click(p, "text=More")?
+	assert longan.text(p, "#n")? == "2" && longan.errors(p)? == []
+	longan.detach(p)
+	// the window is still there: longan ends only the browsers it has started
+	assert proc_wait(program, 200) == none
+	return true
+}
+
+// The browser of the window takes a moment to let go of its files.
+fn _drop(dir str) {
+	for i in 0..100 {
+		delete_tree(dir) catch e { }
+		if !file_exists(dir) { return }
+		sleep(50)
+	}
+	eprintln("could not remove ${dir}")
+}
+
+fn _free_port() !int {
+	server := http_open("127.0.0.1", 0)?
+	port := http_port_of(server)
+	http_shutdown(server)
+	return port
+}
