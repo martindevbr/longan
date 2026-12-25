@@ -11,7 +11,7 @@ const _WINDOWS = ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\A
 const _LINUX = ["/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser", "/usr/bin/microsoft-edge", "/snap/bin/chromium"]
 
 // A page nobody looks at runs as fast as one in front, and nothing asks, updates, signs in or reports.
-const _FLAGS = ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-gpu", "--disable-extensions", "--disable-component-update", "--disable-background-networking", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-breakpad", "--metrics-recording-only", "--mute-audio", "--hide-scrollbars", "--disable-features=msImplicitSignin,Translate,MediaRouter,OptimizationHints"]
+const _FLAGS = ["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-sync", "--disable-gpu", "--disable-extensions", "--disable-component-extensions-with-background-pages", "--disable-default-apps", "--disable-component-update", "--disable-background-networking", "--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-breakpad", "--metrics-recording-only", "--mute-audio", "--hide-scrollbars", "--disable-features=msImplicitSignin,Translate,MediaRouter,OptimizationHints,SpareRendererForSitePerProcess,msEntityExtraction,msEdgeEntityExtraction"]
 
 // Where the browser is: LONGAN_BROWSER, or Edge, Chrome or Chromium in their usual places.
 fn find_browser() !str {
