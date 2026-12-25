@@ -15,8 +15,8 @@ Arguments of the program choose tests by a part of their name; `--slow` lists wh
 ```
 open(p, "/login")   reload(p)              wait until loaded
 click(p, sel)  double_click  right_click  hover        wait until it is visible, at rest, enabled and on top
-fill(p, sel, "text")                       empties a field and types
-type(p, "text\n")                          where the focus is; \n is Enter
+fill(p, sel, "text")                       empties a field and puts the text in at once
+type(p, "text\n")                          key by key where the focus is; \n is Enter
 press(p, "Ctrl+Shift+F10")                 letters, digits, signs, F1-F12, Space, Enter, Escape, Tab, Backspace, Delete, Home, End, PageUp, PageDown, ArrowLeft...
 
 wait_for(p, sel)   wait_gone(p, sel)   wait_text(p, "Saved")

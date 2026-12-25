@@ -63,6 +63,10 @@ fn _typing(p longan.Page) ! {
 	longan.fill(p, "#area", "one\ntwo")?
 	longan.press(p, "Backspace")?
 	assert longan.text(p, "#area")? == "one\ntw"
+	longan.fill(p, "#field", "")?
+	longan.eval(p, "window.keys = ''; document.querySelector('#field').addEventListener('keydown', e => { keys += e.key; })")?
+	longan.type(p, "aB 7é, x")?
+	assert longan.text(p, "#field")? == "aB 7é, x" && longan.get[str](p, "keys")? == "aB 7 x"
 	assert _says(error_of(longan.press(p, "Ctr+S")), "hold: Ctr")
 }
 

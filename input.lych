@@ -53,20 +53,39 @@ fn right_click(p Page, selector str) ! { _press_on(p, selector, "right", 1)? }
 
 fn hover(p Page, selector str) ! { _mouse(p, "mouseMoved", _spot(p, selector)?, "none", 0)? }
 
-// Types where the focus is. A line break is the Enter key.
+// Types where the focus is, key by key; a line break is the Enter key. What is no letter, digit or space
+// has another key on every keyboard, or none (é, 日), and arrives as from an input method.
 fn type(p Page, text str) ! {
 	for i, line in split(text, "\n") {
 		if i > 0 { press(p, "Enter")? }
-		if line != "" { call(p, "Input.insertText", "{\"text\":${json_quote(line)}}")? }
+		rest := ""
+		for c in 0..len(line) {
+			b := line[c]
+			if b != ' ' && !is_letter(b) && !is_digit(b) {
+				rest += line[c..c + 1]
+				continue
+			}
+			_insert(p, rest)?
+			rest = ""
+			if b == ' ' { press(p, "Space")? } else if is_letter(b) && upper(chr(int(b))) == chr(int(b)) { press(p, "Shift+${chr(int(b))}")? } else { press(p, chr(int(b)))? }
+		}
+		_insert(p, rest)?
 	}
 }
 
-// Clicks a field, empties it and types.
+fn _insert(p Page, text str) ! {
+	if text != "" { call(p, "Input.insertText", "{\"text\":${json_quote(text)}}")? }
+}
+
+// Clicks a field, empties it and puts the text in, all at once.
 fn fill(p Page, selector str, text str) ! {
 	click(p, selector)?
 	eval(p, "(e => e?.select ? e.select() : getSelection().selectAllChildren(e))(document.activeElement)")?
 	press(p, "Delete")?
-	type(p, text)?
+	for i, line in split(text, "\n") {
+		if i > 0 { press(p, "Enter")? }
+		_insert(p, line)?
+	}
 }
 
 struct _Key { key str  code str  number int  text str }
