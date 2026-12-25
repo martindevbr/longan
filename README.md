@@ -26,7 +26,7 @@ fn login(p longan.Page) ! {
 fn main() ! { exit(longan.run([longan.Test{name: "login", do: login}], longan.Options{site: "http://127.0.0.1:8080"})?) }
 ```
 
-`lychee add github.com/martindevbr/longan@v0.1.0` adds it; nothing else is installed. A run says:
+`lychee add github.com/martindevbr/longan@v0.1.1` adds it; nothing else is installed. A run says:
 
 ```
 FAIL  login  10397 ms

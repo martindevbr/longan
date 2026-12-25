@@ -20,13 +20,23 @@ fn find_browser() !str {
 	if os_name() == "windows" {
 		places = []
 		for w in _WINDOWS {
-			for root in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] { append(places, "${env(root) or "C:"}\\${w}") }
+			for root in ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"] { append(places, "${_windows_names()[root]}\\${w}") }
 		}
 	}
 	for p in places {
 		if file_exists(p) { return p }
 	}
 	fail "no Edge, Chrome or Chromium found: set LONGAN_BROWSER to its path"
+}
+
+// What Windows programs expect in the environment. A test may run in a cleaned one, and the browser would then write to
+// a folder with the name "%SystemDrive%".
+fn _windows_names() map[str]str {
+	drive := env("SystemDrive") or (env("SystemRoot") or "C:")[..2]
+	usual := {"SystemDrive": drive, "ProgramData": drive + "\\ProgramData", "ProgramFiles": drive + "\\Program Files", "ProgramFiles(x86)": drive + "\\Program Files (x86)", "LOCALAPPDATA": (env("USERPROFILE") or drive) + "\\AppData\\Local"}
+	names := make(map[str]str)
+	for k, v in usual { names[k] = env(k) or v }
+	return names
 }
 
 fn _temp() str { return env("TEMP") or env("TMPDIR") or "/tmp" }
@@ -70,7 +80,9 @@ fn _started(exe str, turn int) !Browser {
 	for f in _FLAGS { append(cmd, f) }
 	// without a page the browser would open one of its own
 	append(cmd, "about:blank")
-	p := proc_start(cmd, RunOptions{output: path_join(profile, "browser.log")})?
+	more := make(map[str]str)
+	if os_name() == "windows" { more = _windows_names() }
+	p := proc_start(cmd, RunOptions{env: more, output: path_join(profile, "browser.log")})?
 	b := _met(p, profile, turn) catch e {
 		proc_stop(p, 0)
 		_drop(profile)
