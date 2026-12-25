@@ -35,10 +35,15 @@ fn _temp() str { return env("TEMP") or env("TMPDIR") or "/tmp" }
 fn _take_turn(ms int) !int {
 	most := max(1, parse_int(env("LONGAN_BROWSERS") or "1") or 1)
 	start := time_ms()
+	said := false
 	while true {
 		for i in 0..most {
 			l := lock_file(path_join(_temp(), "longan-turn-${i}"), 200 / most) or continue
 			return l
+		}
+		if !said {
+			eprintln("waiting for the browser: other tests have it")
+			said = true
 		}
 		if time_ms() - start > ms { fail "other tests kept the browser for ${ms / 1000} s" }
 	}

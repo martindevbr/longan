@@ -6,8 +6,8 @@ import "std/json"
 // `wait_ms`: how long one step may take. `yes`: how alert, confirm and prompt are answered.
 struct Page { name str  site str  wait_ms int  yes bool  shots str  wire _Wire  context str  session str  inbox chan str  seen _Seen }
 
-// `refused`: answers from 400 on, as "404 http://..."; `failed`: requests without any answer.
-struct _Seen { asked int  errors []str  console []str  refused []str  failed []str  dialogs []str  width int  height int }
+// Each line once. `refused`: answers from 400 on, as "404 http://..."; `failed`: requests without any answer.
+struct _Seen { asked int  errors []str  console []str  refused []str  failed []str  dialogs []str  slow []str  width int  height int }
 
 const _MOST_LINES = 200
 
@@ -64,7 +64,7 @@ fn _catch_up(p Page) ! {
 	}
 }
 
-fn _keep(list []str, line str) { if len(list) < _MOST_LINES { append(list, line) } }
+fn _keep(list []str, line str) { if len(list) < _MOST_LINES && !contains(list, line) { append(list, line) } }
 
 fn _note(p Page, m str) ! {
 	event := _word_after(m[..min(120, len(m))], "\"method\":\"")
@@ -72,7 +72,7 @@ fn _note(p Page, m str) ! {
 	e := _at(json_parse(m)?, "params")
 	if event == "Inspector.targetCrashed" { fail "the page crashed" }
 	if event == "Page.javascriptDialogOpening" {
-		_keep(p.seen.dialogs, _text_at(e, "message"))
+		append(p.seen.dialogs, _text_at(e, "message"))
 		p.seen.asked += 1
 		ws_send(p.wire.ws, "{\"id\":${p.seen.asked},\"sessionId\":\"${p.session}\",\"method\":\"Page.handleJavaScriptDialog\",\"params\":{\"accept\":${p.yes}}}")?
 	}
@@ -108,6 +108,9 @@ fn _why(details Json) str {
 	text := _text_at(details, "exception.description")
 	if text == "" { text = _shown(_at(details, "exception")) }
 	if text == "" { text = _text_at(details, "text") }
+	// the first places of a stack say it
+	l := lines(text)
+	if len(l) > 4 { return "${join(l[..4], "\n")}\n    ..." }
 	return text
 }
 
@@ -163,7 +166,11 @@ fn _wait(p Page, code str, what str) !Json {
 			JNull
 		})
 		if len(r) < 2 { continue }
-		if r[0] != JBool(false) { return r[0] }
+		if r[0] != JBool(false) {
+			took := time_ms() - (limit - p.wait_ms)
+			if took >= 300 { append(p.seen.slow, "${took} ms for ${what}") }
+			return r[0]
+		}
 		why = _shown_text(r[1])
 	}
 	if why != "" { why = " (${why})" }

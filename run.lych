@@ -9,7 +9,7 @@ struct Test { name str  do fn(Page) ! }
 // `site`: where addresses such as "/login" are. What is left out: as many at once as the computer can take, 10 s for each step, a window of 1280x800, pictures in target/shots.
 struct Options { site str  at_once int  wait_ms int  width int  height int  shots str }
 
-struct _Done { name str  ms int  error ?str }
+struct _Done { name str  ms int  error ?str  slow []str }
 
 fn _filled(o Options, tests int) Options {
 	x := Options{site: o.site, at_once: o.at_once, wait_ms: o.wait_ms, width: o.width, height: o.height, shots: o.shots}
@@ -23,7 +23,8 @@ fn _filled(o Options, tests int) Options {
 	return x
 }
 
-// Runs the tests, says how each went, and gives how many failed. Arguments of the program choose tests by a part of their name.
+// Runs the tests, says how each went, and gives how many failed. Arguments of the program choose tests by a part of their
+// name; --slow lists what a test waited for 300 ms or longer.
 fn run(tests []Test, o Options) !int {
 	words := filter(args(), a => !starts_with(a, "-"))
 	chosen := filter(tests, t => len(words) == 0 || any(words, w => contains(t.name, w)))
@@ -46,6 +47,9 @@ fn run(tests []Test, o Options) !int {
 			bad += 1
 			println("FAIL  ${r.name}  ${r.ms} ms\n      ${replace(e, "\n", "\n      ")}")
 		} else { println("ok    ${r.name}  ${r.ms} ms") }
+		if contains(args(), "--slow") {
+			for l in r.slow { println("      ${l}") }
+		}
 	}
 	peak = max(peak, proc_use(b.proc).memory)
 	stop(b)
@@ -56,14 +60,18 @@ fn run(tests []Test, o Options) !int {
 fn _work(w _Wire, o Options, jobs chan Test, results chan _Done) {
 	for t in jobs {
 		began := time_ms()
-		send(results, _Done{name: t.name, error: error_of(_one(w, o, t)), ms: time_ms() - began})
+		d := _Done{name: t.name}
+		d.error = error_of(_one(w, o, t, d))
+		d.ms = time_ms() - began
+		send(results, d)
 	}
 }
 
-fn _one(w _Wire, o Options, t Test) !bool {
+fn _one(w _Wire, o Options, t Test, d _Done) !bool {
 	p := _new_page(w, t.name, o)?
 	why := error_of(_judged(p, t))
 	if e := why { why = "${e}${_evidence(p)}" }
+	d.slow = p.seen.slow
 	_forget(w, p.context)
 	if e := why { fail e }
 	return true
@@ -86,7 +94,10 @@ fn _evidence(p Page) str {
 	out := ""
 	path := shot(p, "failed") catch e { "no picture: ${e}" }
 	out += "\npicture: ${path}"
-	for l in (console(p) or []) { out += "\nconsole: ${l}" }
+	for l in (console(p) or []) {
+		// what the message has already is not said twice
+		if !starts_with(l, "exception: ") { out += "\nconsole: ${l}" }
+	}
 	for l in p.seen.refused { out += "\nrefused: ${l}" }
 	return out
 }

@@ -47,7 +47,7 @@ fn block(p Page, patterns []str) ! { call(p, "Network.setBlockedURLs", "{\"urls\
 // Without a network, or with it again.
 fn offline(p Page, on bool) ! { call(p, "Network.emulateNetworkConditions", "{\"offline\":${on},\"latency\":0,\"downloadThroughput\":-1,\"uploadThroughput\":-1}")? }
 
-// The errors that nobody caught so far, and forgets them: a test that expects some takes them away. Those left at the end fail the test.
+// The errors that nobody caught so far, and forgets them, each kind once: a test that expects some takes them away. Those left at the end fail the test.
 fn errors(p Page) ![]str {
 	_catch_up(p)?
 	out := p.seen.errors
